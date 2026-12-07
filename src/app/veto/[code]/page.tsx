@@ -1,8 +1,9 @@
 import { JoinLobbyForm } from "@/components/lobby/join-lobby-form";
-import { LobbyRoomShell } from "@/components/lobby/lobby-room-shell";
+import { VetoRoom, type VetoRoomProps } from "@/components/veto/veto-room";
 import { normalizeLobbyCode } from "@/lib/lobby/code";
 import { parseCaptainInviteRequest } from "@/lib/lobby/join";
 import { createClient, getCurrentUser } from "@/lib/supabase/server";
+import { toDomainVetoActions } from "@/lib/veto/persisted-actions";
 import { redirect } from "next/navigation";
 
 type VetoLobbyPageProps = {
@@ -15,18 +16,7 @@ type VetoLobbyPageProps = {
   }>;
 };
 
-type MemberLobby = {
-  lobby: {
-    code: string;
-    format: string;
-    mapPool: string[];
-    matchName: string | null;
-    status: string;
-    teamAName: string;
-    teamBName: string;
-  };
-  role: "CAPTAIN_A" | "CAPTAIN_B" | "OBSERVER";
-};
+type MemberLobby = VetoRoomProps;
 
 function safeQueryValue(value: string | string[] | undefined) {
   return typeof value === "string" ? value : undefined;
@@ -77,15 +67,41 @@ async function findMemberLobby(code: string): Promise<MemberLobby | null> {
     return null;
   }
 
+  const [{ data: captainRows }, { data: persistedActions }] = await Promise.all(
+    [
+      supabase
+        .from("lobby_members")
+        .select("role")
+        .eq("lobby_id", lobby.id)
+        .in("role", ["CAPTAIN_A", "CAPTAIN_B"]),
+      supabase
+        .from("veto_actions")
+        .select("sequence, actor_role, action_type, map_key")
+        .eq("lobby_id", lobby.id)
+        .order("sequence", { ascending: true }),
+    ],
+  );
+
+  const captainRoles = new Set(
+    (captainRows ?? []).map((row: { role: string }) => row.role),
+  );
+
   return {
+    actions: toDomainVetoActions(persistedActions ?? []) ?? [],
+    captains: {
+      a: captainRoles.has("CAPTAIN_A"),
+      b: captainRoles.has("CAPTAIN_B"),
+    },
     lobby: {
       code: lobby.code,
+      id: lobby.id,
       format: lobby.format,
       mapPool: lobby.map_pool,
       matchName: lobby.match_name,
       status: lobby.status,
       teamAName: lobby.team_a_name,
       teamBName: lobby.team_b_name,
+      version: Number(lobby.version),
     },
     role: membership.role,
   };
@@ -125,7 +141,7 @@ export default async function VetoLobbyPage({
       redirect(`/veto/${code}`);
     }
 
-    return <LobbyRoomShell {...memberLobby} />;
+    return <VetoRoom {...memberLobby} />;
   }
 
   return (
