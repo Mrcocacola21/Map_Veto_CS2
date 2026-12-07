@@ -4,6 +4,7 @@ import { useActionState } from "react";
 
 import { createLobby } from "@/app/create/actions";
 import { ACTIVE_MAP_POOL } from "@/config/maps";
+import { MapTile } from "@/components/maps/map-tile";
 import { useAnonymousSession } from "@/components/auth/anonymous-session-provider";
 import { Button } from "@/components/ui/button";
 import { initialCreateLobbyState } from "@/lib/lobby/create-lobby-state";
@@ -33,7 +34,11 @@ function FieldError({ errors }: { errors?: string[] }) {
   ) : null;
 }
 
-export function CreateLobbyForm() {
+export function CreateLobbyForm({
+  mapImages,
+}: {
+  mapImages: Record<string, string>;
+}) {
   const { error: sessionError, status: sessionStatus } = useAnonymousSession();
   const [state, formAction, isPending] = useActionState(
     createLobby,
@@ -147,13 +152,17 @@ export function CreateLobbyForm() {
         <div className="grid gap-2 text-sm">
           <span className="font-medium">Map pool</span>
           <p className="text-muted-foreground">Valve Active Duty</p>
-          <ul className="grid grid-cols-2 gap-2 text-sm text-muted-foreground sm:grid-cols-4">
-            {ACTIVE_MAP_POOL.map((map) => (
-              <li
-                className="rounded-md border border-border bg-background px-3 py-2"
-                key={map.key}
-              >
-                {map.label}
+          <ul className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+            {ACTIVE_MAP_POOL.map((map, index) => (
+              <li key={map.key}>
+                <MapTile
+                  imageSrc={mapImages[map.key]}
+                  index={index}
+                  label={map.label}
+                  mapKey={map.key}
+                  size="sm"
+                  state="available"
+                />
               </li>
             ))}
           </ul>

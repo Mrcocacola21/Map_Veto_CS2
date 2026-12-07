@@ -2,6 +2,7 @@ import { JoinLobbyForm } from "@/components/lobby/join-lobby-form";
 import { VetoRoom, type VetoRoomProps } from "@/components/veto/veto-room";
 import { normalizeLobbyCode } from "@/lib/lobby/code";
 import { parseCaptainInviteRequest } from "@/lib/lobby/join";
+import { getMapImages } from "@/lib/maps/images";
 import { createClient, getCurrentUser } from "@/lib/supabase/server";
 import { toDomainVetoActions } from "@/lib/veto/persisted-actions";
 import { isMatchFormat } from "@/lib/veto/sequences";
@@ -94,6 +95,7 @@ async function findMemberLobby(code: string): Promise<MemberLobby | null> {
   return {
     actions: toDomainVetoActions(persistedActions ?? []) ?? [],
     isCreator: lobby.created_by === user.id,
+    mapImages: getMapImages(lobby.map_pool),
     captains: {
       a: captainRoles.has("CAPTAIN_A"),
       b: captainRoles.has("CAPTAIN_B"),

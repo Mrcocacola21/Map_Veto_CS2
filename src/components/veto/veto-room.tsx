@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 import { type ReactNode, useMemo, useState, useTransition } from "react";
 
 import { closeLobby, performVetoAction } from "@/app/veto/[code]/actions";
+import { MapTile, type MapTileState } from "@/components/maps/map-tile";
 import { Button } from "@/components/ui/button";
 import {
   type LobbyConnectionStatus,
@@ -29,6 +30,8 @@ export type VetoRoomProps = {
   actions: VetoAction[];
   captains: { a: boolean; b: boolean };
   isCreator: boolean;
+  /** Map artwork found in public/maps, keyed by map key. */
+  mapImages: Record<string, string>;
   lobby: {
     code: string;
     format: MatchFormat;
@@ -181,8 +184,9 @@ function Banner({
     <div
       aria-live="polite"
       className={cn(
-        "rounded-lg border p-4 text-sm leading-6",
-        tone === "active" && "border-primary/50 bg-primary/10 text-foreground",
+        "rounded-lg border p-4 text-sm leading-6 motion-safe:animate-in motion-safe:duration-300 motion-safe:fade-in motion-safe:slide-in-from-top-1",
+        tone === "active" &&
+          "border-primary/50 bg-primary/10 text-foreground shadow-[0_0_24px_-8px] shadow-primary/40",
         tone === "muted" && "border-border bg-card text-muted-foreground",
         tone === "success" &&
           "border-emerald-500/40 bg-emerald-500/10 text-emerald-300",
@@ -312,7 +316,7 @@ function StepTracker({
         return (
           <li
             className={cn(
-              "rounded-md border px-3 py-2 text-xs",
+              "rounded-md border px-3 py-2 text-xs transition-colors duration-300",
               isCurrent
                 ? "border-primary/60 bg-primary/10"
                 : "border-border bg-card",
@@ -320,13 +324,24 @@ function StepTracker({
             )}
             key={step.step}
           >
-            <p className="font-mono tracking-wide text-muted-foreground uppercase">
+            <p className="flex items-center gap-1.5 font-mono tracking-wide text-muted-foreground uppercase">
+              {isCurrent ? (
+                <span className="relative flex size-1.5">
+                  <span className="absolute inline-flex size-full rounded-full bg-primary opacity-75 motion-safe:animate-ping" />
+                  <span className="relative inline-flex size-1.5 rounded-full bg-primary" />
+                </span>
+              ) : null}
               {index + 1}. {step.actionType}
             </p>
             <p className={cn("mt-0.5 truncate", teamTone[step.actorRole])}>
               {teamName(step.actorRole, lobby)}
             </p>
-            <p className="mt-0.5 truncate font-medium text-foreground">
+            <p
+              className="mt-0.5 truncate font-medium text-foreground motion-safe:animate-in motion-safe:duration-300 motion-safe:fade-in motion-safe:slide-in-from-bottom-1"
+              key={
+                action ? `${action.sequence}` : isCurrent ? "current" : "empty"
+              }
+            >
               {action
                 ? action.actionType === "SIDE"
                   ? `${action.side} · ${mapLabel(action.mapKey)}`
@@ -360,90 +375,56 @@ function StepTracker({
   );
 }
 
-function MapCard({
-  isSelectable,
-  isSelected,
-  lobby,
-  mapKey,
-  onSelect,
-  outcome,
-  pendingAction,
-}: {
-  isSelectable: boolean;
-  isSelected: boolean;
-  lobby: Lobby;
-  mapKey: string;
-  onSelect: () => void;
-  outcome: MapOutcome;
-  pendingAction: VetoActionType | null;
-}) {
-  let caption: ReactNode = "Available";
-  let detail: ReactNode = null;
-
+function tileFor(
+  outcome: MapOutcome,
+  lobby: Lobby,
+  isSelected: boolean,
+  pendingAction: VetoActionType | null,
+): { badge?: ReactNode; caption?: ReactNode; state: MapTileState } {
   if (outcome.kind === "ban") {
-    caption = (
-      <>
-        Banned by{" "}
+    return {
+      badge: (
         <span className={teamTone[outcome.by]}>
-          {teamName(outcome.by, lobby)}
+          {teamName(outcome.by, lobby)} ban
         </span>
-      </>
-    );
-  } else if (outcome.kind === "pick") {
-    caption = (
-      <>
-        Picked by{" "}
-        <span className={teamTone[outcome.by]}>
-          {teamName(outcome.by, lobby)}
-        </span>
-      </>
-    );
-    detail = <SideLine lobby={lobby} series={outcome.series} />;
-  } else if (outcome.kind === "decider") {
-    caption = "Decider";
-    detail = <SideLine lobby={lobby} series={outcome.series} />;
-  } else if (isSelected && pendingAction) {
-    caption = pendingAction === "BAN" ? "Selected to ban" : "Selected to pick";
+      ),
+      state: "banned",
+    };
   }
 
-  return (
-    <button
-      aria-pressed={isSelectable ? isSelected : undefined}
-      className={cn(
-        "relative flex min-h-24 flex-col justify-between rounded-lg border p-4 text-left transition-colors",
-        "focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none",
-        outcome.kind === "available" && "border-border bg-card",
-        outcome.kind === "ban" &&
-          "border-destructive/30 bg-destructive/5 text-muted-foreground",
-        outcome.kind === "pick" && "border-emerald-500/40 bg-emerald-500/10",
-        outcome.kind === "decider" && "border-primary/50 bg-primary/10",
-        isSelectable && "cursor-pointer hover:border-primary/60",
-        isSelected &&
-          (pendingAction === "BAN"
-            ? "border-destructive bg-destructive/10"
-            : "border-emerald-400 bg-emerald-500/15"),
-        !isSelectable && "cursor-default",
-      )}
-      disabled={!isSelectable}
-      onClick={onSelect}
-      type="button"
-    >
-      <span
-        className={cn(
-          "text-lg font-semibold tracking-tight",
-          outcome.kind === "ban" && "line-through decoration-destructive/70",
-        )}
-      >
-        {mapLabel(mapKey)}
-      </span>
-      <span className="mt-3 font-mono text-xs tracking-wide text-muted-foreground uppercase">
-        {caption}
-      </span>
-      {detail ? (
-        <span className="mt-1 text-xs text-muted-foreground">{detail}</span>
-      ) : null}
-    </button>
-  );
+  if (outcome.kind === "pick") {
+    return {
+      badge: (
+        <span className={teamTone[outcome.by]}>
+          {teamName(outcome.by, lobby)} pick
+        </span>
+      ),
+      caption: <SideLine lobby={lobby} series={outcome.series} />,
+      state: "picked",
+    };
+  }
+
+  if (outcome.kind === "decider") {
+    return {
+      badge: <span className="text-amber-200">Decider</span>,
+      caption: outcome.series.sideChosenBy ? (
+        <SideLine lobby={lobby} series={outcome.series} />
+      ) : lobby.format === "BO3" ? (
+        "Knife for sides"
+      ) : undefined,
+      state: "decider",
+    };
+  }
+
+  if (isSelected && pendingAction === "BAN") {
+    return { caption: "Selected to ban", state: "selected-ban" };
+  }
+
+  if (isSelected && pendingAction === "PICK") {
+    return { caption: "Selected to pick", state: "selected-pick" };
+  }
+
+  return { state: "available" };
 }
 
 function SeriesSummary({ lobby, state }: { lobby: Lobby; state: VetoState }) {
@@ -470,7 +451,10 @@ function SeriesSummary({ lobby, state }: { lobby: Lobby; state: VetoState }) {
         {rows.map(({ index, series, source }) => (
           <li key={index}>
             <p className="text-xs text-muted-foreground">Map {index + 1}</p>
-            <p className="mt-0.5 text-lg font-semibold">
+            <p
+              className="mt-0.5 text-lg font-semibold motion-safe:animate-in motion-safe:duration-300 motion-safe:zoom-in-95 motion-safe:fade-in"
+              key={series?.mapKey ?? "tbd"}
+            >
               {series ? mapLabel(series.mapKey) : "TBD"}
             </p>
             <p className="text-xs text-muted-foreground">{source}</p>
@@ -504,7 +488,7 @@ function SideChooser({
   selectedSide: Side | null;
 }) {
   return (
-    <section className="rounded-lg border border-primary/50 bg-primary/5 p-5">
+    <section className="rounded-lg border border-primary/50 bg-primary/5 p-5 motion-safe:animate-in motion-safe:duration-300 motion-safe:fade-in motion-safe:slide-in-from-bottom-2">
       <h2 className="text-sm font-medium">
         Your starting side on {mapLabel(mapKey)}
       </h2>
@@ -513,7 +497,7 @@ function SideChooser({
           <button
             aria-pressed={selectedSide === side}
             className={cn(
-              "rounded-lg border px-4 py-5 text-center transition-colors",
+              "rounded-lg border px-4 py-5 text-center transition-[background-color,border-color,box-shadow] duration-200",
               "focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none",
               selectedSide === side
                 ? side === "CT"
@@ -601,6 +585,7 @@ export function VetoRoom({
   captains,
   isCreator,
   lobby,
+  mapImages,
   role,
 }: VetoRoomProps) {
   const router = useRouter();
@@ -731,6 +716,7 @@ export function VetoRoom({
 
         <StatusBanner
           captains={captains}
+          key={`${lobby.status}-${state.currentStep}-${captains.a}-${captains.b}`}
           lobby={lobby}
           role={role}
           state={state}
@@ -748,35 +734,43 @@ export function VetoRoom({
         ) : null}
 
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
-          {lobby.mapPool.map((mapKey) => {
+          {lobby.mapPool.map((mapKey, index) => {
             const outcome = outcomes.get(mapKey) ?? { kind: "available" };
             const isSelectable =
               isMyTurn &&
               !isSideTurn &&
               !isPending &&
               outcome.kind === "available";
+            const tile = tileFor(
+              outcome,
+              lobby,
+              selectedMap === mapKey,
+              pendingAction,
+            );
 
             return (
-              <MapCard
-                isSelectable={isSelectable}
-                isSelected={selectedMap === mapKey}
+              <MapTile
+                badge={tile.badge}
+                caption={tile.caption}
+                imageSrc={mapImages[mapKey]}
+                index={index}
                 key={mapKey}
-                lobby={lobby}
+                label={mapLabel(mapKey)}
                 mapKey={mapKey}
                 onSelect={() =>
                   setSelectedMap((current) =>
                     current === mapKey ? null : mapKey,
                   )
                 }
-                outcome={outcome}
-                pendingAction={pendingAction}
+                selectable={isSelectable}
+                state={tile.state}
               />
             );
           })}
         </div>
 
         {isMyTurn ? (
-          <div className="flex flex-wrap items-center gap-3">
+          <div className="flex flex-wrap items-center gap-3 motion-safe:animate-in motion-safe:duration-300 motion-safe:fade-in">
             <Button
               disabled={!canConfirm || isPending}
               onClick={confirmSelection}
