@@ -10,6 +10,21 @@ import { initialCreateLobbyState } from "@/lib/lobby/create-lobby-state";
 
 import { LobbyCreatedResult } from "./lobby-created-result";
 
+const FORMAT_OPTIONS = [
+  {
+    description:
+      "Ban, ban, pick, pick, ban, ban. The opponent of each picker chooses the starting side; knife for the decider.",
+    label: "Best of 3",
+    value: "BO3",
+  },
+  {
+    description:
+      "Six alternating bans. Team A chooses the starting side on the last map.",
+    label: "Best of 1",
+    value: "BO1",
+  },
+] as const;
+
 function FieldError({ errors }: { errors?: string[] }) {
   const error = errors?.[0];
 
@@ -42,8 +57,8 @@ export function CreateLobbyForm() {
           Create lobby
         </h1>
         <p className="mt-3 max-w-xl leading-7 text-muted-foreground">
-          Set up a password-protected BO3 veto session and share the captain
-          links when it is ready.
+          Set up a password-protected BO1 or BO3 veto session and share the
+          captain links when it is ready.
         </p>
       </div>
 
@@ -102,12 +117,32 @@ export function CreateLobbyForm() {
           <FieldError errors={state.fieldErrors?.password} />
         </label>
 
-        <div className="grid gap-2 text-sm">
-          <span className="font-medium">Format</span>
-          <p className="rounded-md border border-border bg-background px-3 py-2 text-muted-foreground">
-            BO3
-          </p>
-        </div>
+        <fieldset className="grid gap-2 text-sm">
+          <legend className="mb-2 font-medium">Format</legend>
+          <div className="grid gap-3 sm:grid-cols-2">
+            {FORMAT_OPTIONS.map((option) => (
+              <label
+                className="flex cursor-pointer gap-3 rounded-md border border-border bg-background p-3 transition-colors has-checked:border-primary/60 has-checked:bg-primary/10 has-focus-visible:ring-2 has-focus-visible:ring-ring/50"
+                key={option.value}
+              >
+                <input
+                  className="mt-0.5 accent-primary"
+                  defaultChecked={option.value === "BO3"}
+                  name="format"
+                  type="radio"
+                  value={option.value}
+                />
+                <span>
+                  <span className="font-medium">{option.label}</span>
+                  <span className="mt-1 block leading-5 text-muted-foreground">
+                    {option.description}
+                  </span>
+                </span>
+              </label>
+            ))}
+          </div>
+          <FieldError errors={state.fieldErrors?.format} />
+        </fieldset>
 
         <div className="grid gap-2 text-sm">
           <span className="font-medium">Map pool</span>

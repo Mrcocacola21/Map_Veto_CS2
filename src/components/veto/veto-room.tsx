@@ -3,26 +3,36 @@
 import { useRouter } from "next/navigation";
 import { type ReactNode, useMemo, useState, useTransition } from "react";
 
-import { performVetoAction } from "@/app/veto/[code]/actions";
+import { closeLobby, performVetoAction } from "@/app/veto/[code]/actions";
 import { Button } from "@/components/ui/button";
-import { ACTIVE_MAP_POOL } from "@/config/maps";
-import { cn } from "@/lib/utils";
 import {
   type LobbyConnectionStatus,
   useLobbyRealtime,
 } from "@/components/veto/use-lobby-realtime";
-import { BO3_VETO_SEQUENCE, deriveBo3VetoState } from "@/lib/veto/bo3";
-import type { Bo3VetoState, CaptainRole, VetoAction } from "@/lib/veto/types";
+import { ACTIVE_MAP_POOL } from "@/config/maps";
+import { cn } from "@/lib/utils";
+import { deriveVetoState } from "@/lib/veto/engine";
+import { getVetoSequence } from "@/lib/veto/sequences";
+import type {
+  CaptainRole,
+  MatchFormat,
+  SeriesMap,
+  Side,
+  VetoAction,
+  VetoActionType,
+  VetoState,
+} from "@/lib/veto/types";
 
 export type VetoRoomRole = CaptainRole | "OBSERVER";
 
 export type VetoRoomProps = {
   actions: VetoAction[];
   captains: { a: boolean; b: boolean };
+  isCreator: boolean;
   lobby: {
     code: string;
+    format: MatchFormat;
     id: string;
-    format: string;
     mapPool: string[];
     matchName: string | null;
     status: string;
@@ -33,58 +43,102 @@ export type VetoRoomProps = {
   role: VetoRoomRole;
 };
 
+type Lobby = VetoRoomProps["lobby"];
+
 type MapOutcome =
   | { kind: "available" }
-  | { kind: "ban" | "pick"; by: CaptainRole; sequence: number }
-  | { kind: "decider" };
+  | { kind: "ban"; by: CaptainRole }
+  | { kind: "pick"; by: CaptainRole; series: SeriesMap }
+  | { kind: "decider"; series: SeriesMap };
 
 const MAP_LABELS = new Map<string, string>(
   ACTIVE_MAP_POOL.map(({ key, label }) => [key, label]),
 );
-
-function mapLabel(mapKey: string) {
-  return MAP_LABELS.get(mapKey) ?? mapKey;
-}
-
-function teamName(role: CaptainRole, lobby: VetoRoomProps["lobby"]) {
-  return role === "CAPTAIN_A" ? lobby.teamAName : lobby.teamBName;
-}
-
-function roleLabel(role: VetoRoomRole, lobby: VetoRoomProps["lobby"]) {
-  return role === "OBSERVER"
-    ? "Observer"
-    : `Captain · ${teamName(role, lobby)}`;
-}
 
 const teamTone: Record<CaptainRole, string> = {
   CAPTAIN_A: "text-sky-400",
   CAPTAIN_B: "text-amber-400",
 };
 
-function safeDeriveState(actions: VetoAction[], mapPool: string[]) {
+function mapLabel(mapKey: string) {
+  return MAP_LABELS.get(mapKey) ?? mapKey;
+}
+
+function teamName(role: CaptainRole, lobby: Lobby) {
+  return role === "CAPTAIN_A" ? lobby.teamAName : lobby.teamBName;
+}
+
+function otherCaptain(role: CaptainRole): CaptainRole {
+  return role === "CAPTAIN_A" ? "CAPTAIN_B" : "CAPTAIN_A";
+}
+
+function otherSide(side: Side): Side {
+  return side === "CT" ? "T" : "CT";
+}
+
+function roleLabel(role: VetoRoomRole, lobby: Lobby) {
+  return role === "OBSERVER"
+    ? "Observer"
+    : `Captain · ${teamName(role, lobby)}`;
+}
+
+function describeAction(action: VetoActionType) {
+  if (action === "SIDE") {
+    return "choose a starting side";
+  }
+
+  return action === "BAN" ? "ban a map" : "pick a map";
+}
+
+function safeDeriveState(lobby: Lobby, actions: VetoAction[]) {
   try {
-    return deriveBo3VetoState({ actions, mapPool });
+    return deriveVetoState({
+      actions,
+      format: lobby.format,
+      mapPool: lobby.mapPool,
+    });
   } catch {
     return null;
   }
 }
 
-function getMapOutcomes(actions: VetoAction[], state: Bo3VetoState) {
+function getMapOutcomes(actions: VetoAction[], state: VetoState) {
   const outcomes = new Map<string, MapOutcome>();
 
   for (const action of actions) {
-    outcomes.set(action.mapKey, {
-      by: action.actorRole,
-      kind: action.actionType === "BAN" ? "ban" : "pick",
-      sequence: action.sequence,
-    });
+    if (action.actionType === "BAN") {
+      outcomes.set(action.mapKey, { by: action.actorRole, kind: "ban" });
+    }
   }
 
-  if (state.decider) {
-    outcomes.set(state.decider, { kind: "decider" });
+  for (const series of state.series) {
+    outcomes.set(
+      series.mapKey,
+      series.pickedBy
+        ? { by: series.pickedBy, kind: "pick", series }
+        : { kind: "decider", series },
+    );
   }
 
   return outcomes;
+}
+
+function SideLine({ lobby, series }: { lobby: Lobby; series: SeriesMap }) {
+  if (!series.sideChosenBy || !series.side) {
+    return null;
+  }
+
+  const chooser = series.sideChosenBy;
+  const other = otherCaptain(chooser);
+
+  return (
+    <>
+      <span className={teamTone[chooser]}>{teamName(chooser, lobby)}</span>{" "}
+      {series.side} ·{" "}
+      <span className={teamTone[other]}>{teamName(other, lobby)}</span>{" "}
+      {otherSide(series.side)}
+    </>
+  );
 }
 
 function ConnectionBadge({ status }: { status: LobbyConnectionStatus }) {
@@ -113,72 +167,6 @@ function ConnectionBadge({ status }: { status: LobbyConnectionStatus }) {
       />
       {label}
     </span>
-  );
-}
-
-function StatusBanner({
-  captains,
-  lobby,
-  role,
-  state,
-}: {
-  captains: VetoRoomProps["captains"];
-  lobby: VetoRoomProps["lobby"];
-  role: VetoRoomRole;
-  state: Bo3VetoState;
-}) {
-  if (lobby.status === "CLOSED") {
-    return (
-      <Banner tone="muted">
-        This lobby is closed and available in read-only mode.
-      </Banner>
-    );
-  }
-
-  if (lobby.status === "WAITING") {
-    return (
-      <Banner tone="muted">
-        <span className="font-medium text-foreground">
-          Waiting for captains.
-        </span>{" "}
-        The veto starts automatically once both captains join.
-        <span className="mt-3 flex flex-wrap gap-2">
-          <SeatPill joined={captains.a} name={lobby.teamAName} />
-          <SeatPill joined={captains.b} name={lobby.teamBName} />
-        </span>
-      </Banner>
-    );
-  }
-
-  if (state.isComplete) {
-    return <Banner tone="success">Veto complete. Good luck, have fun.</Banner>;
-  }
-
-  const actor = state.currentActor;
-
-  if (!actor || !state.expectedAction) {
-    return null;
-  }
-
-  const verb = state.expectedAction === "BAN" ? "ban" : "pick";
-
-  if (role === actor) {
-    return (
-      <Banner tone="active">
-        <span className="font-semibold">Your turn</span> — {verb} a map for{" "}
-        {teamName(actor, lobby)}.
-      </Banner>
-    );
-  }
-
-  return (
-    <Banner tone="muted">
-      Waiting for{" "}
-      <span className={cn("font-medium", teamTone[actor])}>
-        {teamName(actor, lobby)}
-      </span>{" "}
-      to {verb} a map.
-    </Banner>
   );
 }
 
@@ -228,20 +216,96 @@ function SeatPill({ joined, name }: { joined: boolean; name: string }) {
   );
 }
 
+function StatusBanner({
+  captains,
+  lobby,
+  role,
+  state,
+}: {
+  captains: VetoRoomProps["captains"];
+  lobby: Lobby;
+  role: VetoRoomRole;
+  state: VetoState;
+}) {
+  if (lobby.status === "CLOSED") {
+    return (
+      <Banner tone="muted">
+        This lobby is closed and available in read-only mode.
+      </Banner>
+    );
+  }
+
+  if (lobby.status === "WAITING") {
+    return (
+      <Banner tone="muted">
+        <span className="font-medium text-foreground">
+          Waiting for captains.
+        </span>{" "}
+        The veto starts automatically once both captains join.
+        <span className="mt-3 flex flex-wrap gap-2">
+          <SeatPill joined={captains.a} name={lobby.teamAName} />
+          <SeatPill joined={captains.b} name={lobby.teamBName} />
+        </span>
+      </Banner>
+    );
+  }
+
+  if (state.isComplete) {
+    return <Banner tone="success">Veto complete. Good luck, have fun.</Banner>;
+  }
+
+  const actor = state.currentActor;
+  const action = state.expectedAction;
+
+  if (!actor || !action) {
+    return null;
+  }
+
+  const target =
+    action === "SIDE" && state.sideTargetMap
+      ? ` on ${mapLabel(state.sideTargetMap)}`
+      : "";
+
+  if (role === actor) {
+    return (
+      <Banner tone="active">
+        <span className="font-semibold">Your turn</span> —{" "}
+        {action === "SIDE"
+          ? "choose your starting side"
+          : describeAction(action)}
+        {target}.
+      </Banner>
+    );
+  }
+
+  return (
+    <Banner tone="muted">
+      Waiting for{" "}
+      <span className={cn("font-medium", teamTone[actor])}>
+        {teamName(actor, lobby)}
+      </span>{" "}
+      to {describeAction(action)}
+      {target}.
+    </Banner>
+  );
+}
+
 function StepTracker({
   actions,
   lobby,
   state,
 }: {
   actions: VetoAction[];
-  lobby: VetoRoomProps["lobby"];
-  state: Bo3VetoState;
+  lobby: Lobby;
+  state: VetoState;
 }) {
   const started = lobby.status !== "WAITING";
+  const sequence = getVetoSequence(lobby.format);
+  const deciderSeries = state.series.find((map) => map.pickedBy === null);
 
   return (
-    <ol className="grid grid-cols-2 gap-2 sm:grid-cols-7">
-      {BO3_VETO_SEQUENCE.map((step, index) => {
+    <ol className="grid grid-cols-2 gap-2 sm:grid-cols-[repeat(auto-fit,minmax(6.5rem,1fr))]">
+      {sequence.map((step, index) => {
         const action = actions[index];
         const isCurrent = started && state.currentStep === step.step;
 
@@ -263,27 +327,35 @@ function StepTracker({
               {teamName(step.actorRole, lobby)}
             </p>
             <p className="mt-0.5 truncate font-medium text-foreground">
-              {action ? mapLabel(action.mapKey) : isCurrent ? "…" : "—"}
+              {action
+                ? action.actionType === "SIDE"
+                  ? `${action.side} · ${mapLabel(action.mapKey)}`
+                  : mapLabel(action.mapKey)
+                : isCurrent
+                  ? "…"
+                  : "—"}
             </p>
           </li>
         );
       })}
-      <li
-        className={cn(
-          "col-span-2 rounded-md border px-3 py-2 text-xs sm:col-span-1",
-          state.decider
-            ? "border-emerald-500/40 bg-emerald-500/10"
-            : "border-border bg-card opacity-60",
-        )}
-      >
-        <p className="font-mono tracking-wide text-muted-foreground uppercase">
-          Decider
-        </p>
-        <p className="mt-0.5 text-muted-foreground">Leftover</p>
-        <p className="mt-0.5 truncate font-medium text-foreground">
-          {state.decider ? mapLabel(state.decider) : "—"}
-        </p>
-      </li>
+      {lobby.format === "BO3" ? (
+        <li
+          className={cn(
+            "rounded-md border px-3 py-2 text-xs",
+            deciderSeries
+              ? "border-emerald-500/40 bg-emerald-500/10"
+              : "border-border bg-card opacity-60",
+          )}
+        >
+          <p className="font-mono tracking-wide text-muted-foreground uppercase">
+            Decider
+          </p>
+          <p className="mt-0.5 text-muted-foreground">Knife</p>
+          <p className="mt-0.5 truncate font-medium text-foreground">
+            {deciderSeries ? mapLabel(deciderSeries.mapKey) : "—"}
+          </p>
+        </li>
+      ) : null}
     </ol>
   );
 }
@@ -299,27 +371,37 @@ function MapCard({
 }: {
   isSelectable: boolean;
   isSelected: boolean;
-  lobby: VetoRoomProps["lobby"];
+  lobby: Lobby;
   mapKey: string;
   onSelect: () => void;
   outcome: MapOutcome;
-  pendingAction: "BAN" | "PICK" | null;
+  pendingAction: VetoActionType | null;
 }) {
-  const label = mapLabel(mapKey);
-
   let caption: ReactNode = "Available";
+  let detail: ReactNode = null;
 
-  if (outcome.kind === "ban" || outcome.kind === "pick") {
+  if (outcome.kind === "ban") {
     caption = (
       <>
-        {outcome.kind === "ban" ? "Banned" : "Picked"} by{" "}
+        Banned by{" "}
         <span className={teamTone[outcome.by]}>
           {teamName(outcome.by, lobby)}
         </span>
       </>
     );
+  } else if (outcome.kind === "pick") {
+    caption = (
+      <>
+        Picked by{" "}
+        <span className={teamTone[outcome.by]}>
+          {teamName(outcome.by, lobby)}
+        </span>
+      </>
+    );
+    detail = <SideLine lobby={lobby} series={outcome.series} />;
   } else if (outcome.kind === "decider") {
     caption = "Decider";
+    detail = <SideLine lobby={lobby} series={outcome.series} />;
   } else if (isSelected && pendingAction) {
     caption = pendingAction === "BAN" ? "Selected to ban" : "Selected to pick";
   }
@@ -328,7 +410,7 @@ function MapCard({
     <button
       aria-pressed={isSelectable ? isSelected : undefined}
       className={cn(
-        "group relative flex min-h-24 flex-col justify-between rounded-lg border p-4 text-left transition-colors",
+        "relative flex min-h-24 flex-col justify-between rounded-lg border p-4 text-left transition-colors",
         "focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none",
         outcome.kind === "available" && "border-border bg-card",
         outcome.kind === "ban" &&
@@ -352,41 +434,57 @@ function MapCard({
           outcome.kind === "ban" && "line-through decoration-destructive/70",
         )}
       >
-        {label}
+        {mapLabel(mapKey)}
       </span>
       <span className="mt-3 font-mono text-xs tracking-wide text-muted-foreground uppercase">
         {caption}
       </span>
+      {detail ? (
+        <span className="mt-1 text-xs text-muted-foreground">{detail}</span>
+      ) : null}
     </button>
   );
 }
 
-function MatchSummary({
-  lobby,
-  state,
-}: {
-  lobby: VetoRoomProps["lobby"];
-  state: Bo3VetoState;
-}) {
-  const rows = [
-    { label: "Map 1", map: state.map1, by: `${lobby.teamAName} pick` },
-    { label: "Map 2", map: state.map2, by: `${lobby.teamBName} pick` },
-    { label: "Map 3", map: state.decider, by: "Decider" },
-  ];
+function SeriesSummary({ lobby, state }: { lobby: Lobby; state: VetoState }) {
+  const slots = lobby.format === "BO3" ? 3 : 1;
+  const rows = Array.from({ length: slots }, (_, index) => {
+    const series = state.series[index] ?? null;
+    let source = "TBD";
+
+    if (series?.pickedBy) {
+      source = `${teamName(series.pickedBy, lobby)} pick`;
+    } else if (series) {
+      source = lobby.format === "BO3" ? "Decider" : "Last map standing";
+    }
+
+    return { index, series, source };
+  });
 
   return (
     <section className="rounded-lg border border-border bg-card p-5">
       <h2 className="font-mono text-xs font-medium tracking-[0.2em] text-muted-foreground uppercase">
-        Series
+        {lobby.format === "BO3" ? "Series" : "Match"}
       </h2>
-      <ol className="mt-3 grid gap-3 sm:grid-cols-3">
-        {rows.map((row) => (
-          <li key={row.label}>
-            <p className="text-xs text-muted-foreground">{row.label}</p>
+      <ol className={cn("mt-3 grid gap-4", slots === 3 && "sm:grid-cols-3")}>
+        {rows.map(({ index, series, source }) => (
+          <li key={index}>
+            <p className="text-xs text-muted-foreground">Map {index + 1}</p>
             <p className="mt-0.5 text-lg font-semibold">
-              {row.map ? mapLabel(row.map) : "TBD"}
+              {series ? mapLabel(series.mapKey) : "TBD"}
             </p>
-            <p className="text-xs text-muted-foreground">{row.by}</p>
+            <p className="text-xs text-muted-foreground">{source}</p>
+            {series ? (
+              <p className="mt-1 text-xs text-muted-foreground">
+                {series.sideChosenBy ? (
+                  <SideLine lobby={lobby} series={series} />
+                ) : series.pickedBy === null && lobby.format === "BO3" ? (
+                  "Sides by knife round"
+                ) : (
+                  "Side pending"
+                )}
+              </p>
+            ) : null}
           </li>
         ))}
       </ol>
@@ -394,15 +492,126 @@ function MatchSummary({
   );
 }
 
-export function VetoRoom({ actions, captains, lobby, role }: VetoRoomProps) {
+function SideChooser({
+  disabled,
+  mapKey,
+  onSelect,
+  selectedSide,
+}: {
+  disabled: boolean;
+  mapKey: string;
+  onSelect: (side: Side) => void;
+  selectedSide: Side | null;
+}) {
+  return (
+    <section className="rounded-lg border border-primary/50 bg-primary/5 p-5">
+      <h2 className="text-sm font-medium">
+        Your starting side on {mapLabel(mapKey)}
+      </h2>
+      <div className="mt-3 grid grid-cols-2 gap-3">
+        {(["CT", "T"] as const).map((side) => (
+          <button
+            aria-pressed={selectedSide === side}
+            className={cn(
+              "rounded-lg border px-4 py-5 text-center transition-colors",
+              "focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none",
+              selectedSide === side
+                ? side === "CT"
+                  ? "border-sky-400 bg-sky-500/15"
+                  : "border-amber-400 bg-amber-500/15"
+                : "border-border bg-card hover:border-primary/60",
+              disabled && "pointer-events-none opacity-60",
+            )}
+            disabled={disabled}
+            key={side}
+            onClick={() => onSelect(side)}
+            type="button"
+          >
+            <span className="block text-2xl font-semibold">{side}</span>
+            <span className="mt-1 block text-xs text-muted-foreground">
+              {side === "CT" ? "Counter-Terrorists" : "Terrorists"}
+            </span>
+          </button>
+        ))}
+      </div>
+    </section>
+  );
+}
+
+function CloseLobbyControl({ lobbyCode }: { lobbyCode: string }) {
+  const router = useRouter();
+  const [confirming, setConfirming] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [isPending, startTransition] = useTransition();
+
+  function close() {
+    setError(null);
+    startTransition(async () => {
+      const result = await closeLobby(lobbyCode);
+
+      if (result.status === "error") {
+        setError(result.message);
+      }
+
+      setConfirming(false);
+      router.refresh();
+    });
+  }
+
+  return (
+    <div className="flex flex-wrap items-center gap-3 border-t border-border pt-6">
+      {confirming ? (
+        <>
+          <span className="text-sm text-muted-foreground">
+            Close the lobby for everyone? The veto becomes read-only.
+          </span>
+          <Button
+            disabled={isPending}
+            onClick={close}
+            size="sm"
+            variant="destructive"
+          >
+            {isPending ? "Closing…" : "Close lobby"}
+          </Button>
+          <Button
+            disabled={isPending}
+            onClick={() => setConfirming(false)}
+            size="sm"
+            variant="ghost"
+          >
+            Cancel
+          </Button>
+        </>
+      ) : (
+        <Button onClick={() => setConfirming(true)} size="sm" variant="ghost">
+          Close lobby…
+        </Button>
+      )}
+      {error ? (
+        <p className="text-sm text-destructive" role="alert">
+          {error}
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
+export function VetoRoom({
+  actions,
+  captains,
+  isCreator,
+  lobby,
+  role,
+}: VetoRoomProps) {
   const router = useRouter();
   const [selectedMap, setSelectedMap] = useState<string | null>(null);
+  const [selectedSide, setSelectedSide] = useState<Side | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [isPending, startTransition] = useTransition();
 
   const state = useMemo(
-    () => safeDeriveState(actions, lobby.mapPool),
-    [actions, lobby.mapPool],
+    () => safeDeriveState(lobby, actions),
+    [lobby, actions],
   );
 
   const isLive =
@@ -414,6 +623,7 @@ export function VetoRoom({ actions, captains, lobby, role }: VetoRoomProps) {
   if (seenVersion !== lobby.version) {
     setSeenVersion(lobby.version);
     setSelectedMap(null);
+    setSelectedSide(null);
   }
 
   const title = lobby.matchName ?? `${lobby.teamAName} vs ${lobby.teamBName}`;
@@ -463,13 +673,22 @@ export function VetoRoom({ actions, captains, lobby, role }: VetoRoomProps) {
     role !== "OBSERVER" &&
     state.currentActor === role;
   const pendingAction = isMyTurn ? state.expectedAction : null;
+  const sideTargetMap = state.sideTargetMap;
+  const isSideTurn = pendingAction === "SIDE" && sideTargetMap !== null;
+  const canConfirm = isSideTurn ? selectedSide !== null : selectedMap !== null;
 
   function confirmSelection() {
-    if (!selectedMap || !pendingAction) {
+    if (!pendingAction) {
       return;
     }
 
-    const mapKey = selectedMap;
+    const mapKey = isSideTurn ? sideTargetMap : selectedMap;
+    const side = isSideTurn ? selectedSide : null;
+
+    if (!mapKey || (isSideTurn && !side)) {
+      return;
+    }
+
     setError(null);
 
     startTransition(async () => {
@@ -478,20 +697,31 @@ export function VetoRoom({ actions, captains, lobby, role }: VetoRoomProps) {
         expectedVersion: lobby.version,
         lobbyCode: lobby.code,
         mapKey,
+        side,
       });
 
       if (result.status === "error") {
         setError(result.message);
-
-        if (result.code === "VERSION_CONFLICT") {
-          setSelectedMap(null);
-        }
-      } else {
-        setSelectedMap(null);
       }
 
+      setSelectedMap(null);
+      setSelectedSide(null);
       router.refresh();
     });
+  }
+
+  let confirmLabel = "Submitting…";
+
+  if (!isPending) {
+    if (isSideTurn) {
+      confirmLabel = selectedSide
+        ? `Start ${selectedSide} on ${mapLabel(sideTargetMap)}`
+        : "Select a side";
+    } else if (selectedMap) {
+      confirmLabel = `${pendingAction === "BAN" ? "Ban" : "Pick"} ${mapLabel(selectedMap)}`;
+    } else {
+      confirmLabel = `Select a map to ${pendingAction === "BAN" ? "ban" : "pick"}`;
+    }
   }
 
   return (
@@ -508,11 +738,23 @@ export function VetoRoom({ actions, captains, lobby, role }: VetoRoomProps) {
 
         <StepTracker actions={actions} lobby={lobby} state={state} />
 
+        {isSideTurn ? (
+          <SideChooser
+            disabled={isPending}
+            mapKey={sideTargetMap}
+            onSelect={setSelectedSide}
+            selectedSide={selectedSide}
+          />
+        ) : null}
+
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
           {lobby.mapPool.map((mapKey) => {
             const outcome = outcomes.get(mapKey) ?? { kind: "available" };
             const isSelectable =
-              isMyTurn && !isPending && outcome.kind === "available";
+              isMyTurn &&
+              !isSideTurn &&
+              !isPending &&
+              outcome.kind === "available";
 
             return (
               <MapCard
@@ -536,20 +778,19 @@ export function VetoRoom({ actions, captains, lobby, role }: VetoRoomProps) {
         {isMyTurn ? (
           <div className="flex flex-wrap items-center gap-3">
             <Button
-              disabled={!selectedMap || isPending}
+              disabled={!canConfirm || isPending}
               onClick={confirmSelection}
               size="lg"
               variant={pendingAction === "BAN" ? "destructive" : "default"}
             >
-              {isPending
-                ? "Submitting…"
-                : selectedMap
-                  ? `${pendingAction === "BAN" ? "Ban" : "Pick"} ${mapLabel(selectedMap)}`
-                  : `Select a map to ${pendingAction === "BAN" ? "ban" : "pick"}`}
+              {confirmLabel}
             </Button>
-            {selectedMap && !isPending ? (
+            {(selectedMap || selectedSide) && !isPending ? (
               <Button
-                onClick={() => setSelectedMap(null)}
+                onClick={() => {
+                  setSelectedMap(null);
+                  setSelectedSide(null);
+                }}
                 size="lg"
                 variant="ghost"
               >
@@ -566,7 +807,11 @@ export function VetoRoom({ actions, captains, lobby, role }: VetoRoomProps) {
         ) : null}
 
         {lobby.status !== "WAITING" ? (
-          <MatchSummary lobby={lobby} state={state} />
+          <SeriesSummary lobby={lobby} state={state} />
+        ) : null}
+
+        {isCreator && lobby.status !== "CLOSED" ? (
+          <CloseLobbyControl lobbyCode={lobby.code} />
         ) : null}
       </section>
     </main>

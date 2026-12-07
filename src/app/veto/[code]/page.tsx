@@ -4,6 +4,7 @@ import { normalizeLobbyCode } from "@/lib/lobby/code";
 import { parseCaptainInviteRequest } from "@/lib/lobby/join";
 import { createClient, getCurrentUser } from "@/lib/supabase/server";
 import { toDomainVetoActions } from "@/lib/veto/persisted-actions";
+import { isMatchFormat } from "@/lib/veto/sequences";
 import { redirect } from "next/navigation";
 
 type VetoLobbyPageProps = {
@@ -43,7 +44,7 @@ async function findMemberLobby(code: string): Promise<MemberLobby | null> {
   const { data: lobby } = await supabase
     .from("lobbies")
     .select(
-      "id, code, match_name, team_a_name, team_b_name, map_pool, format, status, current_veto_step, version, created_at, updated_at",
+      "id, code, match_name, team_a_name, team_b_name, map_pool, format, status, current_veto_step, version, created_by",
     )
     .eq("code", code)
     .maybeSingle();
@@ -58,6 +59,10 @@ async function findMemberLobby(code: string): Promise<MemberLobby | null> {
     .eq("lobby_id", lobby.id)
     .eq("user_id", user.id)
     .maybeSingle();
+
+  if (!isMatchFormat(lobby.format)) {
+    return null;
+  }
 
   if (
     membership?.role !== "CAPTAIN_A" &&
@@ -76,7 +81,7 @@ async function findMemberLobby(code: string): Promise<MemberLobby | null> {
         .in("role", ["CAPTAIN_A", "CAPTAIN_B"]),
       supabase
         .from("veto_actions")
-        .select("sequence, actor_role, action_type, map_key")
+        .select("sequence, actor_role, action_type, map_key, side")
         .eq("lobby_id", lobby.id)
         .order("sequence", { ascending: true }),
     ],
@@ -88,6 +93,7 @@ async function findMemberLobby(code: string): Promise<MemberLobby | null> {
 
   return {
     actions: toDomainVetoActions(persistedActions ?? []) ?? [],
+    isCreator: lobby.created_by === user.id,
     captains: {
       a: captainRoles.has("CAPTAIN_A"),
       b: captainRoles.has("CAPTAIN_B"),
@@ -141,7 +147,16 @@ export default async function VetoLobbyPage({
       redirect(`/veto/${code}`);
     }
 
-    return <VetoRoom {...memberLobby} />;
+    // Observers (including the lobby creator) may still claim a captain seat
+    // with a valid invite; the join form handles the upgrade.
+    const canClaimSeat =
+      invite.type === "captain" &&
+      memberLobby.role === "OBSERVER" &&
+      memberLobby.lobby.status !== "CLOSED";
+
+    if (!canClaimSeat) {
+      return <VetoRoom {...memberLobby} />;
+    }
   }
 
   return (

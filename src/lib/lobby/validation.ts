@@ -15,6 +15,7 @@ const passwordSchema = z
   );
 
 const createLobbySchema = z.object({
+  format: z.enum(["BO1", "BO3"], { error: "Choose BO1 or BO3." }),
   matchName: z
     .string()
     .trim()
@@ -37,6 +38,7 @@ export type CreateLobbyInput = z.infer<typeof createLobbySchema>;
 
 export function validateCreateLobbyForm(formData: FormData) {
   return createLobbySchema.safeParse({
+    format: formData.get("format") ?? "",
     matchName: formData.get("matchName") ?? "",
     password: formData.get("password") ?? "",
     teamAName: formData.get("teamAName") ?? "",

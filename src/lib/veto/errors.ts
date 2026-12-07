@@ -1,11 +1,11 @@
-import type { Bo3VetoErrorCode } from "./types";
+import type { VetoErrorCode } from "./types";
 
-export class Bo3VetoError extends Error {
-  readonly code: Bo3VetoErrorCode;
+export class VetoError extends Error {
+  readonly code: VetoErrorCode;
 
-  constructor(code: Bo3VetoErrorCode) {
+  constructor(code: VetoErrorCode) {
     super(code);
     this.code = code;
-    this.name = "Bo3VetoError";
+    this.name = "VetoError";
   }
 }

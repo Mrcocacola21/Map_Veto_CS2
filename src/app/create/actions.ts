@@ -71,6 +71,7 @@ export async function createLobby(
         p_captain_a_token_hash: captainATokenHash,
         p_captain_b_token_hash: captainBTokenHash,
         p_code: code,
+        p_format: validation.data.format,
         p_map_pool: [...ACTIVE_MAP_POOL_KEYS],
         p_match_name: validation.data.matchName,
         p_password_hash: passwordHash,

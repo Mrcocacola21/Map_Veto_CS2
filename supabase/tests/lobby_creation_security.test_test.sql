@@ -121,7 +121,7 @@ SELECT ok(
 
 SELECT ok(
   to_regprocedure(
-    'public.create_lobby(text, text, text, text, text, text[], text, text)'
+    'public.create_lobby(text, text, text, text, text, text[], public.match_format, text, text)'
   ) is not null,
   'create_lobby RPC exists'
 );
@@ -129,7 +129,7 @@ SELECT ok(
 SELECT ok(
   has_function_privilege(
     'authenticated',
-    'public.create_lobby(text, text, text, text, text, text[], text, text)',
+    'public.create_lobby(text, text, text, text, text, text[], public.match_format, text, text)',
     'execute'
   ),
   'authenticated can execute create_lobby'
@@ -138,7 +138,7 @@ SELECT ok(
 SELECT ok(
   NOT has_function_privilege(
     'anon',
-    'public.create_lobby(text, text, text, text, text, text[], text, text)',
+    'public.create_lobby(text, text, text, text, text, text[], public.match_format, text, text)',
     'execute'
   ),
   'anon cannot execute create_lobby'
@@ -149,7 +149,7 @@ SELECT ok(
     SELECT 1
     FROM pg_proc
     CROSS JOIN LATERAL aclexplode(coalesce(proacl, acldefault('f', proowner)))
-    WHERE oid = 'public.create_lobby(text, text, text, text, text, text[], text, text)'::regprocedure
+    WHERE oid = 'public.create_lobby(text, text, text, text, text, text[], public.match_format, text, text)'::regprocedure
       AND grantee = 0
       AND privilege_type = 'EXECUTE'
   ),

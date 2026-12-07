@@ -20,7 +20,7 @@ export default function Home() {
           Create Lobby
         </Link>
         <p className="mt-8 font-mono text-xs tracking-wide text-muted-foreground">
-          BO3 <span aria-hidden="true">•</span> Real-time{" "}
+          BO1 &amp; BO3 <span aria-hidden="true">•</span> Real-time{" "}
           <span aria-hidden="true">•</span> Captain &amp; Observer modes
         </p>
       </section>

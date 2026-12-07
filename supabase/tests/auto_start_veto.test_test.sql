@@ -55,7 +55,7 @@ SELECT is(
 
 SELECT is(
   (SELECT current_veto_step FROM public.lobbies WHERE code = 'AUTO01'),
-  NULL::public.veto_step,
+  NULL::text,
   'no veto step before both captains join'
 );
 
@@ -73,7 +73,7 @@ SELECT is(
 
 SELECT is(
   (SELECT current_veto_step FROM public.lobbies WHERE code = 'AUTO01'),
-  'A_BAN_1'::public.veto_step,
+  'A_BAN_1'::text,
   'veto starts at the first ban'
 );
 

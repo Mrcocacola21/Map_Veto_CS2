@@ -139,7 +139,7 @@ SELECT ok(
     SELECT 1
     FROM pg_proc
     WHERE oid = 'public.claim_captain_invite(uuid, uuid, public.lobby_member_role, text)'::regprocedure
-      AND proconfig @> ARRAY['search_path=']
+      AND proconfig && ARRAY['search_path=', 'search_path=""']
   ),
   'claim_captain_invite has an empty search path'
 );

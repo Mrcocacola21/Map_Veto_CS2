@@ -1,13 +1,17 @@
+import type { Side, VetoActionType } from "./types";
+
 export type PerformVetoActionInput = {
-  actionType: "BAN" | "PICK";
+  actionType: VetoActionType;
   expectedVersion: number;
   lobbyCode: string;
   mapKey: string;
+  side: Side | null;
 };
 
 export type VetoActionErrorCode =
   | "AUTH_REQUIRED"
   | "CAPTAIN_REQUIRED"
+  | "INVALID_SIDE"
   | "LOBBY_CLOSED"
   | "LOBBY_NOT_FOUND"
   | "MAP_NOT_AVAILABLE"
@@ -32,3 +36,14 @@ export type PerformVetoActionResult =
       currentStep: string;
       version: number;
     };
+
+export type CloseLobbyErrorCode =
+  | "AUTH_REQUIRED"
+  | "CLOSE_FAILED"
+  | "LOBBY_CLOSED"
+  | "LOBBY_NOT_FOUND"
+  | "NOT_LOBBY_CREATOR";
+
+export type CloseLobbyResult =
+  | { code: CloseLobbyErrorCode; message: string; status: "error" }
+  | { status: "success" };

@@ -15,11 +15,15 @@ export function toDomainVetoActions(value: unknown): VetoAction[] | null {
       !("actor_role" in action) ||
       !("action_type" in action) ||
       !("map_key" in action) ||
+      !("side" in action) ||
       typeof action.sequence !== "number" ||
       (action.actor_role !== "CAPTAIN_A" &&
         action.actor_role !== "CAPTAIN_B") ||
-      (action.action_type !== "BAN" && action.action_type !== "PICK") ||
-      typeof action.map_key !== "string"
+      (action.action_type !== "BAN" &&
+        action.action_type !== "PICK" &&
+        action.action_type !== "SIDE") ||
+      typeof action.map_key !== "string" ||
+      (action.side !== null && action.side !== "CT" && action.side !== "T")
     ) {
       return null;
     }
@@ -29,6 +33,7 @@ export function toDomainVetoActions(value: unknown): VetoAction[] | null {
       actorRole: action.actor_role,
       mapKey: action.map_key,
       sequence: action.sequence,
+      side: action.side,
     });
   }
 

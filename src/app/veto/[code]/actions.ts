@@ -18,12 +18,15 @@ import { validateJoinLobbyForm } from "@/lib/lobby/validation";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { createClient, getCurrentUser } from "@/lib/supabase/server";
 import type {
+  CloseLobbyErrorCode,
+  CloseLobbyResult,
   PerformVetoActionInput,
   PerformVetoActionResult,
   VetoActionErrorCode,
 } from "@/lib/veto/action-state";
-import { deriveBo3VetoState, validateBo3Action } from "@/lib/veto/bo3";
-import { Bo3VetoError } from "@/lib/veto/errors";
+import { deriveVetoState, validateVetoAction } from "@/lib/veto/engine";
+import { VetoError } from "@/lib/veto/errors";
+import { isMatchFormat } from "@/lib/veto/sequences";
 import { toDomainVetoActions } from "@/lib/veto/persisted-actions";
 
 function errorState(code: JoinLobbyErrorCode): JoinLobbyActionState {
@@ -78,6 +81,7 @@ function vetoError(
   const messages: Record<VetoActionErrorCode, string> = {
     AUTH_REQUIRED: "An active session is required to perform a veto action.",
     CAPTAIN_REQUIRED: "Only captains can perform veto actions.",
+    INVALID_SIDE: "Choose CT or T as the starting side.",
     LOBBY_CLOSED: "This lobby is closed.",
     LOBBY_NOT_FOUND: "Lobby not found.",
     MAP_NOT_AVAILABLE: "This map is no longer available.",
@@ -104,6 +108,7 @@ function getVetoRpcErrorCode(error: { message?: string }) {
 const vetoErrorCodes: Record<VetoActionErrorCode, true> = {
   AUTH_REQUIRED: true,
   CAPTAIN_REQUIRED: true,
+  INVALID_SIDE: true,
   LOBBY_CLOSED: true,
   LOBBY_NOT_FOUND: true,
   MAP_NOT_AVAILABLE: true,
@@ -128,7 +133,12 @@ function isValidVetoInput(input: unknown): input is PerformVetoActionInput {
   return (
     typeof candidate.lobbyCode === "string" &&
     typeof candidate.mapKey === "string" &&
-    (candidate.actionType === "BAN" || candidate.actionType === "PICK") &&
+    (candidate.actionType === "BAN" ||
+      candidate.actionType === "PICK" ||
+      candidate.actionType === "SIDE") &&
+    (candidate.side === null ||
+      candidate.side === "CT" ||
+      candidate.side === "T") &&
     typeof candidate.expectedVersion === "number" &&
     Number.isSafeInteger(candidate.expectedVersion) &&
     candidate.expectedVersion >= 0
@@ -158,7 +168,7 @@ export async function performVetoAction(
     const supabase = await createClient();
     const { data: lobby, error: lobbyError } = await supabase
       .from("lobbies")
-      .select("id, code, map_pool, status, current_veto_step, version")
+      .select("id, code, format, map_pool, status, current_veto_step, version")
       .eq("code", lobbyCode)
       .maybeSingle();
 
@@ -219,7 +229,7 @@ export async function performVetoAction(
 
     const { data: persistedActions, error: actionsError } = await supabase
       .from("veto_actions")
-      .select("sequence, actor_role, action_type, map_key")
+      .select("sequence, actor_role, action_type, map_key, side")
       .eq("lobby_id", lobby.id)
       .order("sequence", { ascending: true });
 
@@ -232,19 +242,24 @@ export async function performVetoAction(
 
     const actions = toDomainVetoActions(persistedActions);
 
-    if (!actions || !Array.isArray(lobby.map_pool)) {
+    if (
+      !actions ||
+      !Array.isArray(lobby.map_pool) ||
+      !isMatchFormat(lobby.format)
+    ) {
       return vetoError("VETO_STATE_INCONSISTENT");
     }
 
     let vetoState;
 
     try {
-      vetoState = deriveBo3VetoState({
+      vetoState = deriveVetoState({
         actions,
+        format: lobby.format,
         mapPool: lobby.map_pool,
       });
     } catch (error) {
-      if (error instanceof Bo3VetoError) {
+      if (error instanceof VetoError) {
         return vetoError("VETO_STATE_INCONSISTENT");
       }
 
@@ -255,13 +270,15 @@ export async function performVetoAction(
       return vetoError("VETO_STATE_INCONSISTENT");
     }
 
-    const validation = validateBo3Action({
+    const validation = validateVetoAction({
       actions,
+      format: lobby.format,
       mapPool: lobby.map_pool,
       proposedAction: {
         actionType: input.actionType,
         actorRole: membership.role,
         mapKey: input.mapKey,
+        side: input.side,
       },
     });
 
@@ -272,7 +289,8 @@ export async function performVetoAction(
 
       if (
         validation.error === "INVALID_HISTORY" ||
-        validation.error === "INVALID_MAP_POOL"
+        validation.error === "INVALID_MAP_POOL" ||
+        validation.error === "INVALID_FORMAT"
       ) {
         return vetoError("VETO_STATE_INCONSISTENT");
       }
@@ -287,6 +305,7 @@ export async function performVetoAction(
         p_expected_version: input.expectedVersion,
         p_lobby_id: lobby.id,
         p_map_key: input.mapKey,
+        p_side: input.side,
       },
     );
 
@@ -425,4 +444,73 @@ export async function joinLobby(
   }
 
   redirect(`/veto/${code}`);
+}
+
+function closeError(code: CloseLobbyErrorCode): CloseLobbyResult {
+  const messages: Record<CloseLobbyErrorCode, string> = {
+    AUTH_REQUIRED: "An active session is required to close the lobby.",
+    CLOSE_FAILED: "Unable to close the lobby. Please try again.",
+    LOBBY_CLOSED: "This lobby is already closed.",
+    LOBBY_NOT_FOUND: "Lobby not found.",
+    NOT_LOBBY_CREATOR: "Only the lobby creator can close it.",
+  };
+
+  return { code, message: messages[code], status: "error" };
+}
+
+export async function closeLobby(lobbyCode: string): Promise<CloseLobbyResult> {
+  const code =
+    typeof lobbyCode === "string" ? normalizeLobbyCode(lobbyCode) : null;
+
+  if (!code) {
+    return closeError("LOBBY_NOT_FOUND");
+  }
+
+  try {
+    const { error: authError, user } = await getCurrentUser();
+
+    if (authError || !user) {
+      return closeError("AUTH_REQUIRED");
+    }
+
+    const supabase = await createClient();
+    const { data: lobby, error: lobbyError } = await supabase
+      .from("lobbies")
+      .select("id")
+      .eq("code", code)
+      .maybeSingle();
+
+    if (lobbyError) {
+      console.error("Lobby close lookup failed.", { category: "lobby_read" });
+      return closeError("CLOSE_FAILED");
+    }
+
+    if (!lobby) {
+      return closeError("LOBBY_NOT_FOUND");
+    }
+
+    const { error } = await supabase.rpc("close_lobby", {
+      p_lobby_id: lobby.id,
+    });
+
+    if (error) {
+      if (
+        error.message === "NOT_LOBBY_CREATOR" ||
+        error.message === "LOBBY_CLOSED" ||
+        error.message === "LOBBY_NOT_FOUND" ||
+        error.message === "AUTH_REQUIRED"
+      ) {
+        return closeError(error.message);
+      }
+
+      console.error("Lobby close RPC failed.", { category: "close_rpc" });
+      return closeError("CLOSE_FAILED");
+    }
+
+    revalidatePath(`/veto/${code}`);
+    return { status: "success" };
+  } catch {
+    console.error("Lobby close action failed.", { category: "close_action" });
+    return closeError("CLOSE_FAILED");
+  }
 }

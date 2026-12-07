@@ -178,7 +178,7 @@ SELECT ok(
     SELECT 1
     FROM pg_proc
     WHERE oid = 'private.is_lobby_member(uuid)'::regprocedure
-      AND proconfig @> ARRAY['search_path=']
+      AND proconfig && ARRAY['search_path=', 'search_path=""']
   ),
   'is_lobby_member has an empty search path'
 );
@@ -188,7 +188,7 @@ SELECT ok(
     SELECT 1
     FROM pg_proc
     WHERE oid = 'private.has_lobby_role(uuid, public.lobby_member_role)'::regprocedure
-      AND proconfig @> ARRAY['search_path=']
+      AND proconfig && ARRAY['search_path=', 'search_path=""']
   ),
   'has_lobby_role has an empty search path'
 );
