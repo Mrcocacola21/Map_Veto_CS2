@@ -1,0 +1,151 @@
+"use client";
+
+import { useActionState } from "react";
+
+import { createLobby } from "@/app/create/actions";
+import { ACTIVE_MAP_POOL } from "@/config/maps";
+import { useAnonymousSession } from "@/components/auth/anonymous-session-provider";
+import { Button } from "@/components/ui/button";
+import { initialCreateLobbyState } from "@/lib/lobby/create-lobby-state";
+
+import { LobbyCreatedResult } from "./lobby-created-result";
+
+function FieldError({ errors }: { errors?: string[] }) {
+  const error = errors?.[0];
+
+  return error ? (
+    <p className="mt-1.5 text-sm text-destructive">{error}</p>
+  ) : null;
+}
+
+export function CreateLobbyForm() {
+  const { error: sessionError, status: sessionStatus } = useAnonymousSession();
+  const [state, formAction, isPending] = useActionState(
+    createLobby,
+    initialCreateLobbyState,
+  );
+
+  if (state.status === "success") {
+    return <LobbyCreatedResult {...state.lobby} />;
+  }
+
+  const isSessionLoading = sessionStatus === "loading";
+  const isSubmitDisabled = isPending || sessionStatus !== "ready";
+
+  return (
+    <form action={formAction} className="w-full max-w-2xl space-y-6" noValidate>
+      <div className="border-l border-primary/40 pl-6">
+        <p className="font-mono text-xs font-medium tracking-[0.2em] text-muted-foreground uppercase">
+          Match control
+        </p>
+        <h1 className="mt-3 text-3xl font-semibold tracking-tight sm:text-4xl">
+          Create lobby
+        </h1>
+        <p className="mt-3 max-w-xl leading-7 text-muted-foreground">
+          Set up a password-protected BO3 veto session and share the captain
+          links when it is ready.
+        </p>
+      </div>
+
+      <div className="grid gap-5 rounded-lg border border-border bg-card p-5 sm:p-6">
+        <label className="grid gap-2 text-sm font-medium" htmlFor="matchName">
+          Match name{" "}
+          <span className="font-normal text-muted-foreground">Optional</span>
+          <input
+            className="h-10 rounded-md border border-input bg-background px-3 text-sm outline-none focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/50"
+            id="matchName"
+            maxLength={80}
+            name="matchName"
+            type="text"
+          />
+          <FieldError errors={state.fieldErrors?.matchName} />
+        </label>
+
+        <div className="grid gap-5 sm:grid-cols-2">
+          <label className="grid gap-2 text-sm font-medium" htmlFor="teamAName">
+            Team A
+            <input
+              className="h-10 rounded-md border border-input bg-background px-3 text-sm outline-none focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/50"
+              id="teamAName"
+              maxLength={50}
+              name="teamAName"
+              required
+              type="text"
+            />
+            <FieldError errors={state.fieldErrors?.teamAName} />
+          </label>
+
+          <label className="grid gap-2 text-sm font-medium" htmlFor="teamBName">
+            Team B
+            <input
+              className="h-10 rounded-md border border-input bg-background px-3 text-sm outline-none focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/50"
+              id="teamBName"
+              maxLength={50}
+              name="teamBName"
+              required
+              type="text"
+            />
+            <FieldError errors={state.fieldErrors?.teamBName} />
+          </label>
+        </div>
+
+        <label className="grid gap-2 text-sm font-medium" htmlFor="password">
+          Password
+          <input
+            className="h-10 rounded-md border border-input bg-background px-3 text-sm outline-none focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/50"
+            id="password"
+            minLength={6}
+            name="password"
+            required
+            type="password"
+          />
+          <FieldError errors={state.fieldErrors?.password} />
+        </label>
+
+        <div className="grid gap-2 text-sm">
+          <span className="font-medium">Format</span>
+          <p className="rounded-md border border-border bg-background px-3 py-2 text-muted-foreground">
+            BO3
+          </p>
+        </div>
+
+        <div className="grid gap-2 text-sm">
+          <span className="font-medium">Map pool</span>
+          <p className="text-muted-foreground">Valve Active Duty</p>
+          <ul className="grid grid-cols-2 gap-2 text-sm text-muted-foreground sm:grid-cols-4">
+            {ACTIVE_MAP_POOL.map((map) => (
+              <li
+                className="rounded-md border border-border bg-background px-3 py-2"
+                key={map.key}
+              >
+                {map.label}
+              </li>
+            ))}
+          </ul>
+        </div>
+      </div>
+
+      {state.status === "error" && state.message ? (
+        <p className="text-sm text-destructive" role="alert">
+          {state.message}
+        </p>
+      ) : null}
+
+      {isSessionLoading ? (
+        <p className="text-sm text-muted-foreground">
+          Preparing your secure session…
+        </p>
+      ) : null}
+
+      {sessionStatus === "error" ? (
+        <p className="text-sm text-destructive" role="alert">
+          {sessionError ?? "Unable to establish a secure session."}
+        </p>
+      ) : null}
+
+      <Button disabled={isSubmitDisabled} size="lg" type="submit">
+        {isPending ? "Creating lobby…" : "Create lobby"}
+      </Button>
+    </form>
+  );
+}
